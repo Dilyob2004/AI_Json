@@ -1,0 +1,5 @@
+# Credentials and generated program output must not be committed.
+.env
+output.txt
+*.exe
+*.o

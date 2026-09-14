@@ -29,8 +29,36 @@ static bool WriteFile(const std::string& filename, const std::string& content) {
     return file.good();
 }
 
+static bool IsValidUtf8(const std::string& s) {
+    size_t i = 0;
+    while (i < s.size()) {
+        unsigned char c = (unsigned char)s[i]; size_t count = 0;
+        if ((c & 0x80) == 0) { ++i; continue; }
+        if ((c & 0xE0) == 0xC0) count = 1;
+        else if ((c & 0xF0) == 0xE0) count = 2;
+        else if ((c & 0xF8) == 0xF0) count = 3;
+        else return false;
+        if (i + count >= s.size()) return false;
+        for (size_t j = 1; j <= count; ++j) if (((unsigned char)s[i + j] & 0xC0) != 0x80) return false;
+        i += count + 1;
+    }
+    return true;
+}
+
 static std::string ToUtf8(const std::string& bytes) {
     if (bytes.size() >= 3 && (unsigned char)bytes[0] == 0xEF && (unsigned char)bytes[1] == 0xBB && (unsigned char)bytes[2] == 0xBF) return bytes.substr(3);
+    if (bytes.size() >= 2 && (unsigned char)bytes[0] == 0xFF && (unsigned char)bytes[1] == 0xFE) {
+        size_t count = (bytes.size() - 2) / 2;
+        if (!count) return "";
+        std::vector<wchar_t> wide(count);
+        for (size_t i = 0; i < count; ++i) wide[i] = (wchar_t)((unsigned char)bytes[2 + i * 2] | ((unsigned char)bytes[3 + i * 2] << 8));
+        int len = WideCharToMultiByte(CP_UTF8, 0, &wide[0], (int)count, 0, 0, 0, 0);
+        if (len <= 0) return "";
+        std::string out((size_t)len, '\0');
+        WideCharToMultiByte(CP_UTF8, 0, &wide[0], (int)count, &out[0], len, 0, 0);
+        return out;
+    }
+    if (IsValidUtf8(bytes)) return bytes;
     if (bytes.empty()) return bytes;
     int wlen = MultiByteToWideChar(CP_ACP, 0, bytes.data(), (int)bytes.size(), 0, 0);
     if (wlen <= 0) return bytes;
@@ -93,7 +121,8 @@ static int HexToInt(char ch) {
 static void AppendUtf8(std::string& out, unsigned int cp) {
     if (cp <= 0x7F) out.push_back((char)cp);
     else if (cp <= 0x7FF) { out.push_back((char)(0xC0 | (cp >> 6))); out.push_back((char)(0x80 | (cp & 63))); }
-    else { out.push_back((char)(0xE0 | (cp >> 12))); out.push_back((char)(0x80 | ((cp >> 6) & 63))); out.push_back((char)(0x80 | (cp & 63))); }
+    else if (cp <= 0xFFFF) { out.push_back((char)(0xE0 | (cp >> 12))); out.push_back((char)(0x80 | ((cp >> 6) & 63))); out.push_back((char)(0x80 | (cp & 63))); }
+    else { out.push_back((char)(0xF0 | (cp >> 18))); out.push_back((char)(0x80 | ((cp >> 12) & 63))); out.push_back((char)(0x80 | ((cp >> 6) & 63))); out.push_back((char)(0x80 | (cp & 63))); }
 }
 
 static std::string JsonUnescape(const std::string& s) {
@@ -107,7 +136,16 @@ static std::string JsonUnescape(const std::string& s) {
         else if (e == 'u' && i + 4 < s.size()) {
             unsigned int code = 0; bool ok = true;
             for (int j = 1; j <= 4; ++j) { int x = HexToInt(s[i + j]); if (x < 0) ok = false; else code = (code << 4) | x; }
-            if (ok) { AppendUtf8(out, code); i += 4; } else out += 'u';
+            if (ok) {
+                i += 4;
+                if (code >= 0xD800 && code <= 0xDBFF && i + 6 < s.size() && s[i + 1] == '\\' && s[i + 2] == 'u') {
+                    unsigned int low = 0; bool lowOk = true;
+                    for (int j = 3; j <= 6; ++j) { int x = HexToInt(s[i + j]); if (x < 0) lowOk = false; else low = (low << 4) | x; }
+                    if (lowOk && low >= 0xDC00 && low <= 0xDFFF) { AppendUtf8(out, 0x10000 + ((code - 0xD800) << 10) + low - 0xDC00); i += 6; }
+                    else AppendUtf8(out, 0xFFFD);
+                } else if (code >= 0xD800 && code <= 0xDFFF) AppendUtf8(out, 0xFFFD);
+                else AppendUtf8(out, code);
+            } else out += 'u';
         } else out += e;
     }
     return out;
@@ -154,7 +192,7 @@ int main() {
     if (apiKey.empty()) { std::cerr << "OPENAI_API_KEY is not set." << std::endl; return 1; }
     std::string prompt = ReadFile("input.txt");
     if (prompt.empty()) { std::cerr << "input.txt is empty" << std::endl; return 1; }
-    std::string jsonBody = "{\"model\":\"gpt-5\",\"input\":\"" + JsonEscape(ToUtf8(prompt)) + "\"}";
+    std::string jsonBody = "{\"model\":\"gpt-6-astra\",\"input\":\"" + JsonEscape(ToUtf8(prompt)) + "\"}";
 
     HINTERNET session = InternetOpenW(L"OpenAI C++ WinINet client/1.0", INTERNET_OPEN_TYPE_PRECONFIG, 0, 0, 0);
     if (!session) { std::cerr << "InternetOpen failed: " << GetLastError() << std::endl; return 1; }

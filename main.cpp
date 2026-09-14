@@ -143,7 +143,7 @@ int main() {
     if (apiKey.empty()) { std::cerr << "OPENAI_API_KEY is not set. Set it before running the program." << std::endl; return 1; }
     std::string prompt = ReadFile("input.txt");
     if (prompt.empty()) { std::cerr << "input.txt is empty" << std::endl; return 1; }
-    std::string jsonBody = "{\"model\":\"gpt-5\",\"input\":\"" + SanitizeInput(ToUtf8(prompt)) + "\"}";
+    std::string jsonBody = "{\"model\":\"gpt-6-astra\",\"input\":\"" + SanitizeInput(ToUtf8(prompt)) + "\"}";
     HINTERNET session = WinHttpOpen(L"OpenAI C++ client/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session) { std::cerr << "WinHttpOpen failed: " << GetLastError() << std::endl; return 1; }
 #ifndef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2
